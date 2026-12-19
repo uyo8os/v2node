@@ -8,11 +8,15 @@ import (
 	"github.com/xtls/xray-core/common"
 	"github.com/xtls/xray-core/common/buf"
 	"github.com/xtls/xray-core/common/net"
+	"github.com/xtls/xray-core/common/protocol"
+	"github.com/xtls/xray-core/proxy/anytls"
+	"github.com/xtls/xray-core/proxy/tuic"
 	"github.com/xtls/xray-core/transport/pipe"
 )
 
 type userLinks struct {
-	uid int
+	uid      int
+	identity *protocol.MemoryUser // Only for streams without Xray account cancellation.
 
 	mu      sync.Mutex
 	retired bool
@@ -176,9 +180,30 @@ func (m *userLinks) retire() func() {
 	}
 }
 
-// ActivateUser publishes the connection registry for a newly authorized user.
-func (d *DefaultDispatcher) ActivateUser(email string, uid int) {
-	d.users.Store(email, &userLinks{uid: uid})
+// ActivateUser tracks all protocols for dynamic speed-limit kicks. TUIC and
+// AnyTLS also need to reject streams from a previous login after a re-add.
+func (d *DefaultDispatcher) ActivateUser(user *protocol.MemoryUser, uid int) func() {
+	manager := &userLinks{uid: uid}
+	switch user.Account.(type) {
+	case *tuic.MemoryAccount, *anytls.MemoryAccount:
+		manager.identity = user
+	}
+	if old, ok := d.users.Swap(user.Email, manager); ok {
+		return old.(*userLinks).retire()
+	}
+	return nil
+}
+
+func (d *DefaultDispatcher) activeUser(user *protocol.MemoryUser) *userLinks {
+	value, ok := d.users.Load(user.Email)
+	if !ok {
+		return nil
+	}
+	manager := value.(*userLinks)
+	if manager.identity != nil && manager.identity != user {
+		return nil
+	}
+	return manager
 }
 
 func (d *DefaultDispatcher) UserID(email string) int {
@@ -199,8 +224,12 @@ func (d *DefaultDispatcher) DetachUser(email string, revoke bool) func() {
 	closeLinks := manager.retire()
 	if revoke {
 		d.users.Delete(email)
+		// RemoveUser has already canceled the account context for these protocols.
+		if manager.identity == nil {
+			return nil
+		}
 	} else {
-		d.ActivateUser(email, manager.uid)
+		d.users.Store(email, &userLinks{uid: manager.uid, identity: manager.identity})
 	}
 	return closeLinks
 }

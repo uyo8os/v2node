@@ -138,8 +138,14 @@ func (vc *V2Core) GetUserTrafficSlice(tag string, mintraffic int) ([]panel.UserT
 }
 
 func (v *V2Core) AddUsers(p *AddUsersParams) (added int, err error) {
+	var closeLinks []func()
 	v.userLock.Lock()
-	defer v.userLock.Unlock()
+	defer func() {
+		v.userLock.Unlock()
+		for _, closeUserLinks := range closeLinks {
+			closeUserLinks()
+		}
+	}()
 	var users []*protocol.User
 	switch p.NodeInfo.Type {
 	case "vmess":
@@ -177,7 +183,9 @@ func (v *V2Core) AddUsers(p *AddUsersParams) (added int, err error) {
 		if err != nil {
 			return added, err
 		}
-		v.dispatcher.ActivateUser(mUser.Email, p.Users[i].Id)
+		if closeUserLinks := v.dispatcher.ActivateUser(mUser, p.Users[i].Id); closeUserLinks != nil {
+			closeLinks = append(closeLinks, closeUserLinks)
+		}
 		added++
 	}
 	return added, nil

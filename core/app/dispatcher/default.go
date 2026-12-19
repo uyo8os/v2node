@@ -179,8 +179,8 @@ func (d *DefaultDispatcher) getLink(ctx context.Context) (*transport.Link, *tran
 			common.Interrupt(inboundLink.Reader)
 			return nil, nil, nil, errors.New("get limiter ", sessionInbound.Tag, " error: ", err)
 		}
-		value, active := d.users.Load(user.Email)
-		if !active {
+		manager := d.activeUser(user)
+		if manager == nil {
 			if sessionInbound.Conn != nil {
 				_ = sessionInbound.Conn.Close()
 			}
@@ -188,7 +188,6 @@ func (d *DefaultDispatcher) getLink(ctx context.Context) (*transport.Link, *tran
 			downlinkReader.Interrupt()
 			return nil, nil, nil, errors.New("Inactive user ", user.Email)
 		}
-		manager := value.(*userLinks)
 		// Speed Limit and Device Limit
 		w, reject := limit.CheckLimit(user.Email,
 			sessionInbound.Source.Address.IP().String(),
@@ -381,8 +380,8 @@ func (d *DefaultDispatcher) DispatchLink(ctx context.Context, destination net.De
 			common.Interrupt(outbound.Reader)
 			return errors.New("get limiter ", sessionInbound.Tag, " error: ", err)
 		}
-		value, active := d.users.Load(user.Email)
-		if !active {
+		manager := d.activeUser(user)
+		if manager == nil {
 			if sessionInbound.Conn != nil {
 				_ = sessionInbound.Conn.Close()
 			}
@@ -390,7 +389,6 @@ func (d *DefaultDispatcher) DispatchLink(ctx context.Context, destination net.De
 			common.Interrupt(outbound.Writer)
 			return errors.New("Inactive user ", user.Email)
 		}
-		manager := value.(*userLinks)
 		// Speed Limit and Device Limit
 		w, reject := limit.CheckLimit(user.Email,
 			sessionInbound.Source.Address.IP().String(),
